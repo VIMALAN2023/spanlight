@@ -76,24 +76,6 @@ curl -s localhost:8001/chat -H 'content-type: application/json' -d '{"message": 
 curl -s localhost:8001/chaos -H 'content-type: application/json' -d '{"model": "gpt-4.1-mini", "error_rate": 0.5, "duration_s": 180}'
 ```
 
-<details>
-<summary><b>Develop with hot reload</b></summary>
-
-<br>
-
-ClickHouse and the Collector in Docker, everything else from source:
-
-```bash
-uv sync
-docker compose up clickhouse otel-collector -d
-uv run spanlight-tools &              # MCP tools on :8100
-SPANLIGHT_APP=support-desk PORT=8001 uv run --env-file .env spanlight-agents &
-uv run spanlight-api &                # :8080
-cd dashboard && npm install && npm run dev   # :5173, proxies /api
-```
-
-</details>
-
 ## Metric definitions
 
 Every number is defined in [docs/metrics.md](docs/metrics.md). The main decisions:
