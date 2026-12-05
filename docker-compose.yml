@@ -1,0 +1,106 @@
+# Full stack: ClickHouse, OTel Collector, MCP tools, three demo agent apps, judge, API + dashboard,
+# and a load generator. Open http://localhost:8080 once it's up.
+
+x-spanlight: &spanlight
+  build: .
+  image: spanlight:local
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+  environment: &env
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    SPANLIGHT_TOOLS_URL: http://tools:8100/mcp
+    SPANLIGHT_CLICKHOUSE_HOST: clickhouse
+    SPANLIGHT_CLICKHOUSE_USER: spanlight
+    SPANLIGHT_CLICKHOUSE_PASSWORD: spanlight
+
+x-agent: &agent
+  <<: *spanlight
+  command: ["spanlight-agents"]
+  depends_on: [tools, otel-collector]
+
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: otel
+      CLICKHOUSE_USER: spanlight
+      CLICKHOUSE_PASSWORD: spanlight
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    ports:
+      - "8123:8123"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8123/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.120.0
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yaml"]
+    environment:
+      CLICKHOUSE_USER: spanlight
+      CLICKHOUSE_PASSWORD: spanlight
+    volumes:
+      - ./deploy/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+
+  tools:
+    <<: *spanlight
+    command: ["spanlight-tools"]
+    depends_on: [otel-collector]
+
+  support-desk:
+    <<: *agent
+    environment: { <<: *env, SPANLIGHT_APP: support-desk }
+    ports: ["8001:8000"]
+
+  research-assistant:
+    <<: *agent
+    environment: { <<: *env, SPANLIGHT_APP: research-assistant }
+    ports: ["8002:8000"]
+
+  data-analyst:
+    <<: *agent
+    environment: { <<: *env, SPANLIGHT_APP: data-analyst }
+    ports: ["8003:8000"]
+
+  judge:
+    <<: *spanlight
+    command: ["spanlight-judge"]
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+
+  api:
+    <<: *spanlight
+    command: ["spanlight-api"]
+    ports: ["8080:8080"]
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+
+  loadgen:
+    <<: *spanlight
+    command: ["spanlight-loadgen"]
+    environment:
+      SPANLIGHT_TARGETS: support-desk=http://support-desk:8000,research-assistant=http://research-assistant:8000,data-analyst=http://data-analyst:8000
+      SPANLIGHT_RPS: ${SPANLIGHT_RPS:-1.0}
+      SPANLIGHT_BURST: ${SPANLIGHT_BURST:-150}
+      SPANLIGHT_INCIDENT_EVERY: ${SPANLIGHT_INCIDENT_EVERY:-600}
+    depends_on: [support-desk, research-assistant, data-analyst]
+
+volumes:
+  clickhouse-data:
